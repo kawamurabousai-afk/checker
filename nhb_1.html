@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111">
+<title>ひかり番 状態</title>
+<!-- 2台対応版（2026-12-15）／リレーの確認ダイアログを明るい地色＋黄色の枠に：上＝ひかり番R（センサー4＋リレー）、下＝NEWひかり番（センサー6） -->
+<style>
+  :root{
+    --bg:#111; --off:#2a2a2a; --offText:#d0d0d0;
+    --red:#e01b24; --gray:#555; --grayText:#bbb; --line:#333;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:#eee;
+    font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+  body{padding:10px 10px calc(16px + env(safe-area-inset-bottom))}
+  section{margin-bottom:18px}
+  .head{display:flex;align-items:center;justify-content:space-between;margin:4px 2px 8px}
+  .head h1{font-size:22px;margin:0;letter-spacing:.05em}
+  .head .right{display:flex;align-items:center;gap:8px}
+  .status{font-size:15px;font-weight:700;color:#aaa}
+  .resetBtn{font-size:12px;padding:5px 8px;border-radius:6px;border:1px solid #555;background:#222;color:#ccc}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .tile{background:var(--off);border:2px solid var(--line);border-radius:12px;min-height:86px;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
+    padding:6px;color:var(--offText);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
+  .name{font-size:clamp(20px,6.2vw,30px);font-weight:700;line-height:1.2;word-break:break-all}
+  .name.long{font-size:clamp(16px,4.8vw,22px)}
+  .info{font-size:clamp(16px,4.6vw,22px);font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
+  .tile:not(.on) .info{display:none}
+  .time{margin-left:.6em}
+  .tile.on{background:var(--red);border-color:#ff6b6b;color:#fff;box-shadow:0 0 16px rgba(224,27,36,.6)}
+  .tile.on.blink{animation:blink .5s steps(1) infinite}
+  @keyframes blink{50%{background:var(--off);color:var(--offText);box-shadow:none}}
+  .tile.pressing{outline:3px solid #ffcc66}
+  section.lost .tile{background:var(--gray)!important;border-color:#666!important;color:var(--grayText)!important;
+    box-shadow:none!important;animation:none!important}
+  .lostMsg{display:none;margin-top:8px;text-align:center;font-size:15px;font-weight:700;color:#ffcc66}
+  section.lost .lostMsg{display:block}
+
+  /* リレー */
+  .relay{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+  .relay button{font-size:24px;font-weight:700;padding:16px 6px;border-radius:12px;border:2px solid #777;background:#222;color:#fff}
+  .relay button:disabled{opacity:.35}
+  .relayMsg{min-height:30px;margin-top:8px;text-align:center;font-size:18px;font-weight:700;color:#ddd}
+  .relayMsg.busy{color:#ffcc66}
+  .relayMsg.warn{color:#ff8080}
+
+  .hint{font-size:12px;color:#777;text-align:center;margin-top:6px}
+  hr{border:0;border-top:2px dashed #333;margin:6px 0 14px}
+
+  /* 下から出る画面 */
+  #modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:flex-end;justify-content:center;z-index:10}
+  #modal.show{display:flex}
+  #sheet{background:#1e1e1e;width:100%;max-width:520px;max-height:85vh;overflow:auto;border-radius:16px 16px 0 0;
+    padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+  #sheet h2{font-size:22px;margin:0 0 6px}
+  #sheet p{font-size:18px;margin:0 0 12px;color:#ddd}
+  .list{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .list button,.row button{font-size:16px;padding:12px 8px;border-radius:10px;border:1px solid #444;background:#2b2b2b;color:#eee}
+  .list button.custom{border-color:#8a6d1d;width:100%}
+  .cwrap{position:relative;display:flex}
+  .cwrap .del{position:absolute;top:-8px;right:-8px;width:30px;height:30px;padding:0;border-radius:50%;
+    border:2px solid #1e1e1e;background:#8a6d1d;color:#fff;font-size:16px;line-height:1;font-weight:700}
+  .sub{font-size:13px;color:#999;margin:14px 0 6px}
+  .row{display:flex;gap:8px;margin-top:6px}
+  .row input{flex:1;min-width:0;font-size:17px;padding:10px;border-radius:10px;border:1px solid #555;background:#222;color:#eee}
+  .row button.ok{background:#e01b24;border-color:#e01b24;color:#fff}
+  .foot,.choice{display:flex;gap:8px;margin-top:14px}
+  .foot button,.choice button{flex:1;font-size:18px;padding:14px 6px;border-radius:10px;border:1px solid #444;background:#2b2b2b;color:#eee}
+  .choice button.go{background:#e01b24;border-color:#e01b24;color:#fff;font-weight:700;font-size:22px}
+  /* リレーの確認ダイアログ：まわりと区別できるように、明るい地色＋黄色の太い枠 */
+  #modal.alert{background:rgba(0,0,0,.78)}
+  #sheet.alert{background:#fff4c2;color:#111;border:5px solid #ffb300;border-bottom:0}
+  #sheet.alert h2{color:#111;font-size:26px}
+  #sheet.alert p{color:#222;font-size:20px;font-weight:700}
+  #sheet.alert .choice button{background:#fff;color:#111;border:2px solid #666}
+  #sheet.alert .choice button.go{background:#e01b24;border-color:#a50f16;color:#fff}
+  #setup{display:none;padding:20px;line-height:1.7}
+  #setup input{width:100%;font-size:18px;padding:10px;margin:8px 0;border-radius:8px;border:1px solid #555;background:#222;color:#eee}
+  #setup button{font-size:18px;padding:10px 20px;border-radius:8px;border:0;background:#e01b24;color:#fff}
+</style>
+</head>
+<body>
+<div id="main"></div>
+<div class="hint">マスを長押しすると名前を変えられます</div>
+
+<div id="modal"><div id="sheet"></div></div>
+
+<div id="setup">
+  合い言葉を入力してください。<br>
+  <input id="keyInput" placeholder="nhb_…" autocapitalize="off" autocomplete="off">
+  <button id="keySave">決定</button>
+</div>
+
+<script>
+(() => {
+  const DB = "https://hikariban-cbe8c-default-rtdb.asia-southeast1.firebasedatabase.app";
+  const LOST_MS  = 45000;   // 生きてるよ合図がこれだけ来なければ灰色
+  const BLINK_MS = 10000;   // 発報直後に点滅する時間
+
+  // 合い言葉：URLの # のあと → 端末に覚えておく
+  let key = decodeURIComponent(location.hash.replace(/^#/, "")).trim();
+  try {
+    if (key) localStorage.setItem("nhbKey", key);
+    else key = localStorage.getItem("nhbKey") || "";
+  } catch (e) {}
+
+  if (!/^nhb_[a-z0-9]+$/.test(key)) {
+    document.getElementById("setup").style.display = "block";
+    document.getElementById("keySave").onclick = () => {
+      const k = document.getElementById("keyInput").value.trim();
+      if (k) { location.hash = k; location.reload(); }
+    };
+    return;
+  }
+
+  // ───── 2台の設定（上＝ひかり番R、下＝NEWひかり番） ─────
+  const UNITS = [
+    {id: "r",   title: "ひかり番R",   base: "r", n: 4, relay: true,  def: i => `Rセンサー${i + 1}`},
+    {id: "new", title: "NEWひかり番", base: "",  n: 6, relay: false, def: i => `センサー${i + 1}`},
+  ];
+  const unitData = u => (u.base ? (data[u.base] || {}) : data);
+  const unitPath = u => `${DB}/${key}${u.base ? "/" + u.base : ""}`;
+
+  // ───── 画面を作る ─────
+  const main = document.getElementById("main");
+  UNITS.forEach((u, ui) => {
+    if (ui > 0) main.appendChild(document.createElement("hr"));
+    const sec = document.createElement("section");
+    sec.innerHTML = `
+      <div class="head"><h1>${u.title}</h1>
+        <div class="right"><button class="resetBtn">名前を戻す</button><span class="status">接続中…</span></div></div>
+      <div class="grid"></div>
+      ${u.relay ? `<div class="relay"><button class="bell">🔔 ベル</button><button class="rst">🔄 復旧</button></div>
+                   <div class="relayMsg"></div>` : ""}
+      <div class="lostMsg">⚠ ${u.title}からの連絡が途切れています</div>`;
+    main.appendChild(sec);
+    u.sec = sec;
+    u.statusEl = sec.querySelector(".status");
+    u.tiles = [];
+    const grid = sec.querySelector(".grid");
+    for (let i = 0; i < u.n; i++) {
+      const el = document.createElement("div");
+      el.className = "tile";
+      el.innerHTML = `<div class="name"></div><div class="info"><span class="state"></span><span class="time"></span></div>`;
+      grid.appendChild(el);
+      u.tiles.push({el, nm: el.querySelector(".name"), st: el.querySelector(".state"), tm: el.querySelector(".time")});
+    }
+    sec.querySelector(".resetBtn").onclick = () => openResetNames(u);
+    if (u.relay) {
+      u.bellBtn = sec.querySelector(".bell");
+      u.rstBtn = sec.querySelector(".rst");
+      u.relayMsg = sec.querySelector(".relayMsg");
+      u.bellBtn.onclick = () => openBell(u);
+      u.rstBtn.onclick = () => openReset(u);
+    }
+    u.prevHb = null; u.lastHbLocal = 0; u.offset = 0;
+  });
+
+  // ───── 名前 ─────
+  const PRESETS = ["消火栓ポンプ起動","消火栓ポンプ故障","SPポンプ起動","SPポンプ故障",
+    "消火水槽満水","消火水槽減水","補給水槽満水","補給水槽減水",
+    "呼水槽満水","呼水槽減水","自家発起動","自家発故障","発信機灯"];
+  const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
+  const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  let customs = load("nhbCustom", []);
+
+  const nameOf = (u, i) => { const d = unitData(u); return (d.names && d.names["s" + (i + 1)]) || u.def(i); };
+  function showNames() {
+    UNITS.forEach(u => u.tiles.forEach((t, i) => {
+      const n = nameOf(u, i);
+      if (t.nm.textContent !== n) t.nm.textContent = n;
+      t.nm.classList.toggle("long", n.length >= 8);
+    }));
+  }
+  async function saveNames(u, obj) {
+    if (u.base) { data[u.base] = data[u.base] || {}; }
+    const d = unitData(u);
+    d.names = Object.assign({}, d.names || {}, obj);   // 先に画面だけ変える
+    showNames();
+    try {
+      const r = await fetch(`${unitPath(u)}/names.json`, {method: "PATCH", body: JSON.stringify(obj)});
+      if (!r.ok) throw new Error(r.status);
+    } catch (e) {
+      u.statusEl.textContent = "⚠ 名前を保存できませんでした";
+    }
+  }
+  function setName(u, i, n) {
+    const v = (n && n.trim()) ? n.trim() : u.def(i);
+    saveNames(u, {["s" + (i + 1)]: v});
+  }
+  function allDefaults(u) { const o = {}; for (let i = 0; i < u.n; i++) o["s" + (i + 1)] = u.def(i); return o; }
+
+  // NEWひかり番：はじめて開いた時、Firebaseに名前がなければ用意する（前と同じ）
+  let namesChecked = false;
+  function checkNames() {
+    if (namesChecked) return; namesChecked = true;
+    const u = UNITS[1];
+    const have = (unitData(u).names) || {};
+    const old = load("nhbNames", []);
+    const add = {};
+    for (let i = 0; i < u.n; i++) {
+      const k = "s" + (i + 1);
+      if (!have[k]) add[k] = old[i] || u.def(i);
+    }
+    if (Object.keys(add).length) saveNames(u, add);
+    try { localStorage.removeItem("nhbNames"); } catch (e) {}
+  }
+
+  // ───── 下から出る画面 ─────
+  const modal = document.getElementById("modal"), sheet = document.getElementById("sheet");
+  const esc = t => t.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  function closeModal() { modal.classList.remove("show", "alert"); sheet.classList.remove("alert"); sheet.innerHTML = ""; }
+  function showAlert() { modal.classList.add("show", "alert"); sheet.classList.add("alert"); }
+  modal.addEventListener("click", e => { if (e.target === modal) closeModal(); });
+
+  function openNamer(u, i) {
+    const list = [...customs, ...PRESETS.filter(p => !customs.includes(p))];
+    sheet.innerHTML = `
+      <h2>${u.title}　${u.def(i)} の名前</h2>
+      <div class="list">${list.map(n => customs.includes(n)
+        ? `<div class="cwrap"><button data-n="${esc(n)}" class="custom">${esc(n)}</button><button class="del" data-d="${esc(n)}" aria-label="削除">×</button></div>`
+        : `<button data-n="${esc(n)}">${esc(n)}</button>`).join("")}</div>
+      ${customs.length ? '<div class="sub">自分で入れた名前（黄色）は、右上の × で消せます</div>' : ""}
+      <div class="sub">自由に入力</div>
+      <div class="row"><input id="freeName" maxlength="12" placeholder="例：屋上水槽"><button class="ok" id="freeOk">決定</button></div>
+      <div class="foot"><button id="backDef">${u.def(i)} に戻す</button><button id="cancel">やめる</button></div>`;
+    sheet.querySelectorAll(".list button[data-n]").forEach(b => b.onclick = () => { setName(u, i, b.dataset.n); closeModal(); });
+    sheet.querySelectorAll(".list button.del").forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      customs = customs.filter(c => c !== b.dataset.d);
+      save("nhbCustom", customs);
+      openNamer(u, i);
+    });
+    sheet.querySelector("#freeOk").onclick = () => {
+      const v = sheet.querySelector("#freeName").value.trim();
+      if (!v) return;
+      if (!PRESETS.includes(v)) {
+        customs = [v, ...customs.filter(c => c !== v)].slice(0, 10);
+        save("nhbCustom", customs);
+      }
+      setName(u, i, v); closeModal();
+    };
+    sheet.querySelector("#backDef").onclick = () => { setName(u, i, ""); closeModal(); };
+    sheet.querySelector("#cancel").onclick = closeModal;
+    modal.classList.add("show");
+  }
+
+  function openResetNames(u) {
+    sheet.innerHTML = `
+      <h2>${u.title}</h2>
+      <p>名前を全部「${u.def(0)}〜${u.n}」に戻しますか？</p>
+      <div class="choice"><button class="go" id="yes">戻す</button><button id="no">やめる</button></div>`;
+    sheet.querySelector("#yes").onclick = () => { saveNames(u, allDefaults(u)); closeModal(); };
+    sheet.querySelector("#no").onclick = closeModal;
+    modal.classList.add("show");
+  }
+
+  // ───── リレー（ショートカットと同じ形） ─────
+  let pending = null;      // 送ったあと、ESPの返事を待っている間 {kind, ms, at}
+  async function sendRelay(u, kind, ms) {
+    closeModal();
+    pending = {kind, ms, at: Date.now()};
+    render();
+    try {
+      const r = await fetch(`${unitPath(u)}/relay.json`, {
+        method: "PUT",
+        body: JSON.stringify({kind, ms, t: {".sv": "timestamp"}})
+      });
+      if (!r.ok) throw new Error(r.status);
+    } catch (e) {
+      pending = null;
+      u.relayMsg.className = "relayMsg warn";
+      u.relayMsg.textContent = "⚠ 送れませんでした（電波を確認してください）";
+    }
+  }
+  function openBell(u) {
+    sheet.innerHTML = `
+      <h2>🔔 ベル</h2>
+      <p>何秒鳴らしますか？</p>
+      <div class="choice"><button class="go" id="b1">1秒</button><button class="go" id="b3">3秒</button><button id="no">キャンセル</button></div>`;
+    sheet.querySelector("#b1").onclick = () => sendRelay(u, "bell", 1000);
+    sheet.querySelector("#b3").onclick = () => sendRelay(u, "bell", 3000);
+    sheet.querySelector("#no").onclick = closeModal;
+    showAlert();
+  }
+  function openReset(u) {
+    sheet.innerHTML = `
+      <h2>🔄 復旧</h2>
+      <p>感知器を復旧します。OK？</p>
+      <div class="choice"><button id="no">やめる</button><button class="go" id="ok">OK</button></div>`;
+    sheet.querySelector("#ok").onclick = () => sendRelay(u, "reset", 1000);
+    sheet.querySelector("#no").onclick = closeModal;
+    showAlert();
+  }
+  const relayWord = (kind, ms) => kind === "bell" ? `🔔 ベル${Math.round(ms / 1000)}秒` : "🔄 復旧";
+
+  // ───── 長押し（0.6秒）で名前 ─────
+  UNITS.forEach(u => u.tiles.forEach((t, i) => {
+    let timer = null, sx = 0, sy = 0;
+    const cancel = () => { clearTimeout(timer); timer = null; t.el.classList.remove("pressing"); };
+    t.el.addEventListener("pointerdown", e => {
+      sx = e.clientX; sy = e.clientY; t.el.classList.add("pressing");
+      timer = setTimeout(() => { cancel(); openNamer(u, i); }, 600);
+    });
+    t.el.addEventListener("pointermove", e => { if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 15) cancel(); });
+    ["pointerup", "pointerleave", "pointercancel"].forEach(ev => t.el.addEventListener(ev, cancel));
+    t.el.addEventListener("contextmenu", e => e.preventDefault());
+  }));
+
+  // ───── 受け取ったデータ ─────
+  let data = {};
+  let streamOk = false;
+
+  function setPath(path, val) {
+    if (path === "/") { data = val || {}; return; }
+    const parts = path.split("/").filter(Boolean);
+    let o = data;
+    for (let j = 0; j < parts.length - 1; j++) {
+      if (typeof o[parts[j]] !== "object" || o[parts[j]] === null) o[parts[j]] = {};
+      o = o[parts[j]];
+    }
+    if (val === null) delete o[parts[parts.length - 1]];
+    else o[parts[parts.length - 1]] = val;
+  }
+
+  // 生きてるよ合図：値が「新しくなった時」だけ受け取ったことにする（台ごと）
+  function noteHeartbeats() {
+    UNITS.forEach(u => {
+      const hb = unitData(u).hb;
+      if (typeof hb !== "number" || hb === u.prevHb) return;
+      const first = u.prevHb === null;
+      u.prevHb = hb;
+      if (first) {
+        const age = Math.max(0, Date.now() - hb);
+        u.lastHbLocal = Date.now() - age;
+        u.offset = 0;
+      } else {
+        u.lastHbLocal = Date.now();
+        u.offset = hb - u.lastHbLocal;
+      }
+    });
+  }
+
+  function fmt(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+    if (h) return `${h}時間${m}分${sec}秒`;
+    if (m) return `${m}分${sec}秒`;
+    return `${sec}秒`;
+  }
+
+  function render() {
+    showNames();
+    UNITS.forEach(u => {
+      const d = unitData(u);
+      const now = Date.now() + u.offset;
+      const lost = !streamOk || !u.lastHbLocal || (Date.now() - u.lastHbLocal > LOST_MS);
+      u.sec.classList.toggle("lost", lost);
+      u.statusEl.textContent = !streamOk ? "サーバーに接続中…" : lost ? "🔴 途切れ" : "🟢 接続中";
+
+      for (let i = 0; i < u.n; i++) {
+        const s = d["s" + (i + 1)] || {};
+        const t = u.tiles[i];
+        const on = s.on === true;
+        t.el.classList.toggle("on", on);
+        const since = typeof s.t === "number" ? now - s.t : Infinity;
+        t.el.classList.toggle("blink", on && since < BLINK_MS);
+        t.st.textContent = on ? "発報中" : "";
+        t.tm.textContent = on && isFinite(since) ? fmt(since) : "";
+      }
+
+      if (u.relay) {
+        u.bellBtn.disabled = lost; u.rstBtn.disabled = lost;
+        const rs = d.rs || {};
+        const rsAge = typeof rs.t === "number" ? now - rs.t : Infinity;
+        let cls = "relayMsg", msg = "";
+        if (rs.on === true) {
+          cls += " busy"; msg = `${relayWord(rs.kind, rs.ms)}　作動中…`;
+          pending = null;
+        } else if (pending) {
+          if (typeof rs.t === "number" && rs.t + 2000 > pending.at + u.offset && rs.kind) {
+            pending = null;                            // ESPが受け取って、もう終わった
+          } else if (Date.now() - pending.at > 12000) {
+            cls += " warn"; msg = "⚠ ひかり番Rから返事がありません";
+            if (Date.now() - pending.at > 30000) pending = null;
+          } else {
+            cls += " busy"; msg = `📨 ${relayWord(pending.kind, pending.ms)} を送りました…`;
+          }
+        }
+        if (!msg && !pending && rs.kind && rsAge < 15000 && rs.on === false) {
+          msg = `✓ ${relayWord(rs.kind, rs.ms)}　作動しました`;
+        }
+        if (!msg && lost) { cls += " warn"; msg = "つながっていないので、リレーは動かせません"; }
+        u.relayMsg.className = cls;
+        u.relayMsg.textContent = msg;
+      }
+    });
+  }
+
+  // Firebaseの「変わったら教えて」（EventSource）
+  let es;
+  function connect() {
+    if (es) es.close();
+    es = new EventSource(`${DB}/${key}.json`);
+    es.addEventListener("put", ev => {
+      streamOk = true;
+      const m = JSON.parse(ev.data);
+      setPath(m.path, m.data);
+      if (m.path === "/") checkNames();
+      noteHeartbeats(); render();
+    });
+    es.addEventListener("patch", ev => {
+      streamOk = true;
+      const m = JSON.parse(ev.data);
+      const base = m.path === "/" ? "" : m.path;
+      for (const k in m.data) setPath(base + "/" + k, m.data[k]);
+      noteHeartbeats(); render();
+    });
+    es.addEventListener("keep-alive", () => { streamOk = true; });
+    es.onerror = () => { streamOk = false; render(); };
+  }
+  connect();
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") { connect(); requestWake(); }
+  });
+
+  // 画面を消さない（対応している端末だけ）
+  let wake = null;
+  async function requestWake() {
+    try { if ("wakeLock" in navigator && !wake) {
+      wake = await navigator.wakeLock.request("screen");
+      wake.addEventListener("release", () => { wake = null; });
+    } } catch (e) {}
+  }
+  requestWake();
+  document.addEventListener("click", requestWake);
+
+  setInterval(render, 500);
+  render();
+})();
+</script>
+</body>
+</html>
