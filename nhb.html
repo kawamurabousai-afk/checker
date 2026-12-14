@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#111">
 <title>ひかり番 状態</title>
-<!-- 2台対応版（2026-12-15）／リレーの確認ダイアログを明るい地色＋黄色の枠に：上＝ひかり番R（センサー4＋リレー）、下＝NEWひかり番（センサー6） -->
+<!-- 2台対応版（2026-12-15）／台ごとに白枠＋見出しの色帯（R青・NEW緑）／リレーの確認ダイアログを明るい地色＋黄色の枠に：上＝ひかり番R（センサー4＋リレー）、下＝NEWひかり番（センサー6） -->
 <style>
   :root{
     --bg:#111; --off:#2a2a2a; --offText:#d0d0d0;
@@ -47,6 +47,12 @@
   .relayMsg.busy{color:#ffcc66}
   .relayMsg.warn{color:#ff8080}
 
+  /* 台ごとに白い太い枠で囲み、見出しに色の帯（R＝青、NEW＝緑） */
+  section{border:3px solid #bbb;border-radius:14px;padding:0 8px 10px;overflow:hidden}
+  section.u-new{margin-top:22px}
+  section .head{margin:0 -8px 10px;padding:10px 10px;background:#1f3a5a}
+  section.u-new .head{background:#24452c}
+  hr{display:none}
   .hint{font-size:12px;color:#777;text-align:center;margin-top:6px}
   hr{border:0;border-top:2px dashed #333;margin:6px 0 14px}
 
@@ -129,6 +135,7 @@
   UNITS.forEach((u, ui) => {
     if (ui > 0) main.appendChild(document.createElement("hr"));
     const sec = document.createElement("section");
+    sec.className = "u-" + u.id;
     sec.innerHTML = `
       <div class="head"><h1>${u.title}</h1>
         <div class="right"><button class="resetBtn">名前を戻す</button><span class="status">接続中…</span></div></div>
