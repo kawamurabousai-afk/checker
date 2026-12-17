@@ -6,6 +6,10 @@
 <meta name="theme-color" content="#111">
 <title>ひかり番 状態</title>
 <!-- 2台対応版（2026-12-15）／台ごとに白枠＋見出しの色帯（R青・NEW緑）／リレーの確認ダイアログを明るい地色＋黄色の枠に：上＝ひかり番R（センサー4＋リレー）、下＝NEWひかり番（センサー6） -->
+<!-- 2026-12-17：NEWひかり番に「▶ 外部リレー」ボタン（25番から0.5秒の合図 → マルチタイマーリレーモジュール） -->
+<!-- 2026-12-17：自動復旧の秒数を 10秒（ふつう）／13秒 に（受信機の試験復旧は約8秒のため） -->
+<!-- 2026-12-17：NEWひかり番に「⏱ 復旧の判断」（2〜5秒・ゆっくり点滅する火災灯用・ESP v5.6以降） -->
+<!-- 2026-12-17：NEWひかり番に「🔁 自動復旧」（光りっぱなしが○秒続いたらESPが自動で合図・ESP v5.5以降） -->
 <style>
   :root{
     --bg:#111; --off:#2a2a2a; --offText:#d0d0d0;
@@ -41,8 +45,16 @@
 
   /* リレー */
   .relay{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+  .relay.one{grid-template-columns:1fr}
   .relay button{font-size:24px;font-weight:700;padding:16px 6px;border-radius:12px;border:2px solid #777;background:#222;color:#fff}
   .relay button:disabled{opacity:.35}
+  .autoBtn{display:block;width:100%;margin-top:8px;font-size:20px;font-weight:700;padding:12px 6px;border-radius:12px;
+    border:2px solid #777;background:#222;color:#ccc}
+  .autoBtn.on{background:#ffcc33;border-color:#ffe28a;color:#111}
+  .autoBtn:disabled{opacity:.35}
+  .secs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+  .secs button{font-size:22px;font-weight:700;padding:14px 6px;border-radius:10px;border:2px solid #666;background:#fff;color:#111}
+  .secs button.cur{background:#e01b24;border-color:#a50f16;color:#fff}
   .relayMsg{min-height:30px;margin-top:8px;text-align:center;font-size:18px;font-weight:700;color:#ddd}
   .relayMsg.busy{color:#ffcc66}
   .relayMsg.warn{color:#ff8080}
@@ -105,6 +117,7 @@
   const DB = "https://hikariban-cbe8c-default-rtdb.asia-southeast1.firebasedatabase.app";
   const LOST_MS  = 45000;   // 生きてるよ合図がこれだけ来なければ灰色
   const BLINK_MS = 10000;   // 発報直後に点滅する時間
+  const TRIG_MS  = 500;     // 外部リレーへの合図の長さ
 
   // 合い言葉：URLの # のあと → 端末に覚えておく
   let key = decodeURIComponent(location.hash.replace(/^#/, "")).trim();
@@ -123,9 +136,10 @@
   }
 
   // ───── 2台の設定（上＝ひかり番R、下＝NEWひかり番） ─────
+  //   relay："rb"＝ベルと復旧の2つ（R）／"trig"＝外部リレーへの合図1つ（NEW）
   const UNITS = [
-    {id: "r",   title: "ひかり番R",   base: "r", n: 4, relay: true,  def: i => `Rセンサー${i + 1}`},
-    {id: "new", title: "NEWひかり番", base: "",  n: 6, relay: false, def: i => `センサー${i + 1}`},
+    {id: "r",   title: "ひかり番R",   base: "r", n: 4, relay: "rb",   def: i => `Rセンサー${i + 1}`},
+    {id: "new", title: "NEWひかり番", base: "",  n: 6, relay: "trig", def: i => `センサー${i + 1}`},
   ];
   const unitData = u => (u.base ? (data[u.base] || {}) : data);
   const unitPath = u => `${DB}/${key}${u.base ? "/" + u.base : ""}`;
@@ -136,12 +150,16 @@
     if (ui > 0) main.appendChild(document.createElement("hr"));
     const sec = document.createElement("section");
     sec.className = "u-" + u.id;
+    const relayHtml =
+      u.relay === "rb"   ? `<div class="relay"><button class="bell">🔔 ベル</button><button class="rst">🔄 復旧</button></div><div class="relayMsg"></div>` :
+      u.relay === "trig" ? `<div class="relay one"><button class="trig">▶ 外部リレー</button></div>
+                            <button class="autoBtn">🔁 自動復旧：OFF</button>
+                            <button class="autoBtn rdBtn">⏱ 復旧の判断：2秒</button><div class="relayMsg"></div>` : "";
     sec.innerHTML = `
       <div class="head"><h1>${u.title}</h1>
         <div class="right"><button class="resetBtn">名前を戻す</button><span class="status">接続中…</span></div></div>
       <div class="grid"></div>
-      ${u.relay ? `<div class="relay"><button class="bell">🔔 ベル</button><button class="rst">🔄 復旧</button></div>
-                   <div class="relayMsg"></div>` : ""}
+      ${relayHtml}
       <div class="lostMsg">⚠ ${u.title}からの連絡が途切れています</div>`;
     main.appendChild(sec);
     u.sec = sec;
@@ -156,13 +174,24 @@
       u.tiles.push({el, nm: el.querySelector(".name"), st: el.querySelector(".state"), tm: el.querySelector(".time")});
     }
     sec.querySelector(".resetBtn").onclick = () => openResetNames(u);
-    if (u.relay) {
-      u.bellBtn = sec.querySelector(".bell");
-      u.rstBtn = sec.querySelector(".rst");
-      u.relayMsg = sec.querySelector(".relayMsg");
-      u.bellBtn.onclick = () => openBell(u);
-      u.rstBtn.onclick = () => openReset(u);
+    u.btns = [];
+    if (u.relay) u.relayMsg = sec.querySelector(".relayMsg");
+    if (u.relay === "rb") {
+      const bell = sec.querySelector(".bell"), rst = sec.querySelector(".rst");
+      bell.onclick = () => openBell(u);
+      rst.onclick = () => openReset(u);
+      u.btns = [bell, rst];
     }
+    if (u.relay === "trig") {
+      const tr = sec.querySelector(".trig");
+      tr.onclick = () => openTrig(u);
+      u.autoBtn = sec.querySelector(".autoBtn:not(.rdBtn)");
+      u.autoBtn.onclick = () => openAuto(u);
+      u.rdBtn = sec.querySelector(".rdBtn");
+      u.rdBtn.onclick = () => openRd(u);
+      u.btns = [tr];
+    }
+    u.pending = null;      // 送ったあと、ESPの返事を待っている間 {kind, ms, at}
     u.prevHb = null; u.lastHbLocal = 0; u.offset = 0;
   });
 
@@ -266,10 +295,9 @@
   }
 
   // ───── リレー（ショートカットと同じ形） ─────
-  let pending = null;      // 送ったあと、ESPの返事を待っている間 {kind, ms, at}
   async function sendRelay(u, kind, ms) {
     closeModal();
-    pending = {kind, ms, at: Date.now()};
+    u.pending = {kind, ms, at: Date.now()};
     render();
     try {
       const r = await fetch(`${unitPath(u)}/relay.json`, {
@@ -278,7 +306,7 @@
       });
       if (!r.ok) throw new Error(r.status);
     } catch (e) {
-      pending = null;
+      u.pending = null;
       u.relayMsg.className = "relayMsg warn";
       u.relayMsg.textContent = "⚠ 送れませんでした（電波を確認してください）";
     }
@@ -302,7 +330,76 @@
     sheet.querySelector("#no").onclick = closeModal;
     showAlert();
   }
-  const relayWord = (kind, ms) => kind === "bell" ? `🔔 ベル${Math.round(ms / 1000)}秒` : "🔄 復旧";
+  function openTrig(u) {
+    sheet.innerHTML = `
+      <h2>▶ 外部リレー</h2>
+      <p>外部リレーに合図を送ります。OK？</p>
+      <div class="choice"><button id="no">やめる</button><button class="go" id="ok">OK</button></div>`;
+    sheet.querySelector("#ok").onclick = () => sendRelay(u, "trig", TRIG_MS);
+    sheet.querySelector("#no").onclick = closeModal;
+    showAlert();
+  }
+  const relayWord = (kind, ms) =>
+    kind === "bell" ? `🔔 ベル${Math.round(ms / 1000)}秒` :
+    kind === "trig" ? "▶ 外部リレーへの合図" :
+    kind === "auto" ? "🔁 自動復旧の合図" : "🔄 復旧";
+
+  // ───── 自動復旧（NEW） ─────
+  const autoOf = u => { const a = unitData(u).auto || {}; return {on: a.on === true, sec: a.sec || 10}; };
+  async function saveAuto(u, obj) {
+    closeModal();
+    const d = unitData(u);
+    d.auto = Object.assign({}, d.auto || {}, obj);    // 先に画面だけ変える
+    render();
+    try {
+      const r = await fetch(`${unitPath(u)}/auto.json`, {method: "PATCH", body: JSON.stringify(obj)});
+      if (!r.ok) throw new Error(r.status);
+    } catch (e) {
+      u.relayMsg.className = "relayMsg warn";
+      u.relayMsg.textContent = "⚠ 自動復旧の設定を保存できませんでした";
+    }
+  }
+  // ───── 復旧の判断（NEW） ─────
+  const rdOf = u => { const c = unitData(u).cfg || {}; return (c.rd >= 2 && c.rd <= 5) ? c.rd : 2; };
+  async function saveRd(u, rd) {
+    closeModal();
+    const d = unitData(u);
+    d.cfg = Object.assign({}, d.cfg || {}, {rd});
+    render();
+    try {
+      const r = await fetch(`${unitPath(u)}/cfg.json`, {method: "PATCH", body: JSON.stringify({rd})});
+      if (!r.ok) throw new Error(r.status);
+    } catch (e) {
+      u.relayMsg.className = "relayMsg warn";
+      u.relayMsg.textContent = "⚠ 復旧の判断を保存できませんでした";
+    }
+  }
+  function openRd(u) {
+    const cur = rdOf(u);
+    sheet.innerHTML = `
+      <h2>⏱ 復旧の判断</h2>
+      <p>何秒つづけて暗かったら「復旧」にしますか？<br>ゆっくり点滅する火災灯は長めに。</p>
+      <div class="secs">${[2, 3, 4, 5].map(n =>
+        `<button data-s="${n}" class="${cur === n ? "cur" : ""}">${n}秒${n === 2 ? "（ふだん）" : ""}</button>`).join("")}</div>
+      <div class="choice"><button id="no">やめる</button></div>`;
+    sheet.querySelectorAll(".secs button").forEach(b => b.onclick = () => saveRd(u, +b.dataset.s));
+    sheet.querySelector("#no").onclick = closeModal;
+    showAlert();
+  }
+
+  function openAuto(u) {
+    const a = autoOf(u);
+    sheet.innerHTML = `
+      <h2>🔁 自動復旧</h2>
+      <p>光りっぱなしが何秒続いたら、外部リレーで復旧しますか？<br>（受信機の試験復旧は約8秒なので、それより長く）</p>
+      <div class="secs">${[10, 13].map(n =>
+        `<button data-s="${n}" class="${a.on && a.sec === n ? "cur" : ""}">${n}秒${n === 10 ? "（ふつう）" : ""}</button>`).join("")}</div>
+      <div class="choice"><button id="off">OFFにする</button><button id="no">やめる</button></div>`;
+    sheet.querySelectorAll(".secs button").forEach(b => b.onclick = () => saveAuto(u, {on: true, sec: +b.dataset.s}));
+    sheet.querySelector("#off").onclick = () => saveAuto(u, {on: false});
+    sheet.querySelector("#no").onclick = closeModal;
+    showAlert();
+  }
 
   // ───── 長押し（0.6秒）で名前 ─────
   UNITS.forEach(u => u.tiles.forEach((t, i) => {
@@ -380,25 +477,37 @@
       }
 
       if (u.relay) {
-        u.bellBtn.disabled = lost; u.rstBtn.disabled = lost;
+        u.btns.forEach(b => b.disabled = lost);
+        if (u.autoBtn) {
+          const a = autoOf(u);
+          u.autoBtn.classList.toggle("on", a.on);
+          u.autoBtn.textContent = a.on ? `🔁 自動復旧：ON（${a.sec}秒）` : "🔁 自動復旧：OFF";
+          const rd = rdOf(u);
+          u.rdBtn.classList.toggle("on", rd !== 2);
+          u.rdBtn.textContent = `⏱ 復旧の判断：${rd}秒${rd === 2 ? "（ふだん）" : ""}`;
+        }
         const rs = d.rs || {};
         const rsAge = typeof rs.t === "number" ? now - rs.t : Infinity;
+        const isSig = rs.kind === "trig" || rs.kind === "auto";
+        const doneWord = isSig ? "送りました" : "作動しました";
         let cls = "relayMsg", msg = "";
-        if (rs.on === true) {
-          cls += " busy"; msg = `${relayWord(rs.kind, rs.ms)}　作動中…`;
-          pending = null;
-        } else if (pending) {
-          if (typeof rs.t === "number" && rs.t + 2000 > pending.at + u.offset && rs.kind) {
-            pending = null;                            // ESPが受け取って、もう終わった
-          } else if (Date.now() - pending.at > 12000) {
-            cls += " warn"; msg = "⚠ ひかり番Rから返事がありません";
-            if (Date.now() - pending.at > 30000) pending = null;
+        if (rs.kind === "autostop" && rsAge < 60000 && !u.pending) {
+          cls += " warn"; msg = "⚠ 自動復旧できません（確認してください）";
+        } else if (rs.on === true) {
+          cls += " busy"; msg = `${relayWord(rs.kind, rs.ms)}　${isSig ? "送信中…" : "作動中…"}`;
+          u.pending = null;
+        } else if (u.pending) {
+          if (typeof rs.t === "number" && rs.t + 2000 > u.pending.at + u.offset && rs.kind) {
+            u.pending = null;                          // ESPが受け取って、もう終わった
+          } else if (Date.now() - u.pending.at > 12000) {
+            cls += " warn"; msg = `⚠ ${u.title}から返事がありません`;
+            if (Date.now() - u.pending.at > 30000) u.pending = null;
           } else {
-            cls += " busy"; msg = `📨 ${relayWord(pending.kind, pending.ms)} を送りました…`;
+            cls += " busy"; msg = `📨 ${relayWord(u.pending.kind, u.pending.ms)} を送りました…`;
           }
         }
-        if (!msg && !pending && rs.kind && rsAge < 15000 && rs.on === false) {
-          msg = `✓ ${relayWord(rs.kind, rs.ms)}　作動しました`;
+        if (!msg && !u.pending && rs.kind && rs.kind !== "autostop" && rsAge < 15000 && rs.on === false) {
+          msg = `✓ ${relayWord(rs.kind, rs.ms)}　${doneWord}`;
         }
         if (!msg && lost) { cls += " warn"; msg = "つながっていないので、リレーは動かせません"; }
         u.relayMsg.className = cls;
