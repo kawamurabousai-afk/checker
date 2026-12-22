@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111">
+<title>見張っ太郎</title>
+<!-- 見張っ太郎 見るページ v1（2026-12-22）：Firebase中継で遠くから見る -->
+<style>
+  * { box-sizing:border-box; }
+  body { margin:0; background:#111; color:#fff; font-family:sans-serif; text-align:center; }
+  #live { font-size:30px; font-weight:bold; padding:10px 6px; background:#222; }
+  #live .dot { display:inline-block; width:22px; height:22px; border-radius:50%; background:#444;
+               margin-left:10px; vertical-align:middle; transition:background .15s; }
+  #live .dot.flash { background:#3f3; }
+  #live.ok   { color:#6f6; }
+  #live.off  { color:#aaa; }
+  #live.bad  { color:#fff; background:#c00; }
+  #view { position:relative; width:100%; overflow:hidden; background:#000; touch-action:none;
+          border:6px solid #111; }
+  #view.bad { border-color:#f00; }
+  #view.empty { min-height:240px; }
+  #cam { display:block; width:100%; transform-origin:0 0; user-select:none; -webkit-user-drag:none; }
+  #hint { position:absolute; left:0; right:0; top:40%; font-size:24px; color:#888; }
+  #warn { display:none; font-size:26px; font-weight:bold; color:#fff; background:#c00; padding:10px; }
+  button { font-size:28px; font-weight:bold; padding:16px 10px; margin:10px 4%; width:92%;
+           border:none; border-radius:14px; color:#fff; }
+  #go { background:#36c; }
+  #go.on { background:#e33; }
+  #reset { background:#555; font-size:22px; padding:10px; }
+  details { font-size:24px; margin:10px 4%; text-align:left; }
+  summary { padding:8px 0; }
+  .sel { font-size:22px; margin:12px 0; }
+  select { font-size:22px; padding:6px; margin-left:8px; }
+  #info { font-size:18px; color:#999; margin:6px 0 20px; }
+  /* スマホを横にした時は映像だけ大きく */
+  @media (orientation: landscape) {
+    #go, #reset, details, #info, #warn { display:none; }
+    #live { position:fixed; top:0; left:0; z-index:5; font-size:20px; padding:4px 10px;
+            background:rgba(0,0,0,.55); border-radius:0 0 10px 0; }
+    #live.bad { background:rgba(200,0,0,.85); }
+    #view { position:fixed; inset:0; border-width:5px; }
+    #cam { width:auto; height:100%; margin:0 auto; }
+  }
+  #dev { font-size:22px; text-align:left; margin:10px 5%; line-height:1.6; }
+  #dev.lost { color:#fc6; }
+  #setup { display:none; padding:20px; line-height:1.7; font-size:20px; text-align:left; }
+  #setup input { width:100%; font-size:20px; padding:10px; margin:8px 0; border-radius:8px; border:1px solid #555; background:#222; color:#eee; }
+  #setup button { margin:0; width:auto; padding:10px 24px; background:#e33; }
+  @media (orientation: landscape) { #dev { display:none !important; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="live" class="off">⏸ 見ていません<span class="dot" id="dot"></span></div>
+  <div id="warn"></div>
+  <div id="view" class="empty"><img id="cam" draggable="false"><div id="hint">「👁 見る」を押してください</div></div>
+  <button id="go">👁 見る</button>
+  <button id="reset">🔍 元の大きさにもどす</button>
+  <div id="dev">📶 見張っ太郎：連絡を待っています…</div>
+
+  <details>
+    <summary>⚙ 設定</summary>
+    <div class="sel">細かさ
+      <select id="size">
+        <option value="vga">640×480（通信少なめ）</option>
+        <option value="svga">800×600（ふつう）</option>
+        <option value="xga">1024×768（くっきり）</option>
+      </select>
+    </div>
+    <div class="sel">明るさ
+      <select id="bright">
+        <option value="-2">-2（暗く）</option><option value="-1">-1</option>
+        <option value="0">0（ふつう）</option>
+        <option value="1">+1</option><option value="2">+2（明るく）</option>
+      </select>
+    </div>
+    <div class="sel">向き
+      <select id="rot">
+        <option value="0">USBが下（ケースに入れた時）</option>
+        <option value="1">USBが上</option>
+      </select>
+    </div>
+    <div class="sel">更新の速さ
+      <select id="speed">
+        <option value="1000">1秒に1枚</option>
+        <option value="500">1秒に2枚</option>
+      </select>
+    </div>
+  </details>
+  <div id="info"></div>
+</div>
+
+<div id="setup">
+  合い言葉を入力してください。<br>
+  <input id="keyInput" placeholder="mhr_…" autocapitalize="off" autocomplete="off">
+  <button id="keySave">決定</button>
+</div>
+
+<script>
+(() => {
+  const DB = "https://hikariban-cbe8c-default-rtdb.asia-southeast1.firebasedatabase.app";
+  const CAM = "c1";               // 1台目
+  const STALE_MS = 5000;          // 5秒新しい写真が来なかったら「止まっています」
+  const LOST_MS  = 40000;         // 「生きてるよ」がこれだけ来なければ「連絡がありません」
+
+  // 合い言葉：URLの # のあと → 端末に覚えておく
+  let key = decodeURIComponent(location.hash.replace(/^#/, "")).trim();
+  try {
+    if (key) localStorage.setItem("mhrKey", key);
+    else key = localStorage.getItem("mhrKey") || "";
+  } catch (e) {}
+  if (!/^mhr_[a-z0-9]+$/.test(key)) {
+    document.getElementById("app").style.display = "none";
+    document.getElementById("setup").style.display = "block";
+    document.getElementById("keySave").onclick = () => {
+      const k = document.getElementById("keyInput").value.trim();
+      if (k) { location.hash = k; location.reload(); }
+    };
+    return;
+  }
+  const PATH = `${DB}/${key}/${CAM}`;
+
+  const cam = document.getElementById('cam');
+  const view = document.getElementById('view');
+  const live = document.getElementById('live');
+  const dot = document.getElementById('dot');
+  const warn = document.getElementById('warn');
+  const goBtn = document.getElementById('go');
+  const info = document.getElementById('info');
+  const hint = document.getElementById('hint');
+  const dev = document.getElementById('dev');
+  const sizeSel = document.getElementById('size');
+  const brightSel = document.getElementById('bright');
+  const rotSel = document.getElementById('rot');
+  const speedSel = document.getElementById('speed');
+
+  let watching = false, watchStart = 0;
+  let lastShot = 0, lastNo = -1, buzzed = false;
+  let gotFirst = false, totalKB = 0;
+  let hb = null, hbLocal = 0;
+  let settingsLoaded = false;
+
+  // ---- 見る／止める ----
+  async function sendWatch(on) {
+    try {
+      const body = on ? JSON.stringify({ t: {".sv": "timestamp"}, iv: Number(speedSel.value),
+                         size: sizeSel.value, bright: Number(brightSel.value), rot: Number(rotSel.value) })
+                      : "null";
+      await fetch(`${PATH}/w.json`, { method: "PUT", body });
+    } catch (e) {}
+  }
+  function setWatch(on) {
+    watching = on;
+    goBtn.classList.toggle('on', on);
+    goBtn.textContent = on ? '⏹ 止める' : '👁 見る';
+    if (on) { buzzed = false; gotFirst = false; watchStart = Date.now(); }
+    sendWatch(on);
+  }
+  goBtn.onclick = () => { setWatch(!watching); requestWake(); };
+  setInterval(() => { if (watching) sendWatch(true); }, 3000);   // 見ている間は3秒ごとに「見てるよ」
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && watching) setWatch(false);              // 画面を閉じたら止める
+    if (!document.hidden) { connect(); requestWake(); }
+  });
+  window.addEventListener('pagehide', () => { if (watching) navigator.sendBeacon && sendWatch(false); });
+  [sizeSel, brightSel, rotSel, speedSel].forEach(el => el.onchange = () => {
+    resetZoom();
+    if (watching) sendWatch(true);
+    else fetch(`${PATH}/w.json`, { method: "PATCH", body: JSON.stringify({
+      size: sizeSel.value, bright: Number(brightSel.value), rot: Number(rotSel.value), iv: Number(speedSel.value) }) }).catch(() => {});
+  });
+
+  // ---- 写真を受け取る ----
+  function showFrame(f) {
+    if (!f || typeof f.img !== 'string') return;
+    if (f.n === lastNo) return;
+    lastNo = f.n;
+    totalKB += f.img.length * 0.75 / 1024;
+    cam.src = 'data:image/jpeg;base64,' + f.img;
+    view.classList.remove('empty'); hint.style.display = 'none';
+    if (typeof f.t === 'number') lastShot = f.t;
+    if (watching && lastShot >= watchStart - 1500) {
+      gotFirst = true;
+      dot.classList.add('flash'); setTimeout(() => dot.classList.remove('flash'), 250);
+      buzzed = false;
+    }
+    info.textContent = '写真 ' + Math.round(f.img.length * 0.75 / 1024) + 'KB ／ 開いてからの通信 約' +
+                       (totalKB / 1024).toFixed(1) + 'MB';
+  }
+  function applyHb(h) {
+    if (!h || typeof h.t !== 'number') return;
+    hb = h; hbLocal = Date.now();
+    if (!settingsLoaded) {          // 最初の1回だけ、見張っ太郎の今の設定に合わせる
+      settingsLoaded = true;
+      if (h.size) sizeSel.value = h.size;
+      if (typeof h.bright === 'number') brightSel.value = String(h.bright);
+      if (typeof h.rot === 'number') rotSel.value = String(h.rot);
+    }
+  }
+
+  // Firebaseの「変わったら教えて」（EventSource）
+  let es = null, streamOk = false;
+  function connect() {
+    if (es) es.close();
+    es = new EventSource(`${PATH}.json`);
+    es.addEventListener('put', ev => {
+      streamOk = true;
+      const m = JSON.parse(ev.data);
+      if (m.path === '/') { const d = m.data || {}; applyHb(d.hb); showFrame(d.f); }
+      else if (m.path === '/f') showFrame(m.data);
+      else if (m.path === '/hb') applyHb(m.data);
+    });
+    es.addEventListener('patch', ev => {
+      streamOk = true;
+      const m = JSON.parse(ev.data);
+      if (m.path === '/f') showFrame(m.data);
+      if (m.path === '/hb') applyHb(m.data);
+    });
+    es.addEventListener('keep-alive', () => { streamOk = true; });
+    es.onerror = () => { streamOk = false; };
+  }
+  connect();
+
+  // ---- ライブの印・見張っ太郎の様子（0.25秒ごと）----
+  const pad = n => String(n).padStart(2, '0');
+  const hms = t => { const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
+  const rssiWord = r => r > -60 ? '強' : r > -75 ? 'ふつう' : '弱';
+  setInterval(() => {
+    // 見張っ太郎の様子
+    if (!streamOk) { dev.className = 'lost'; dev.textContent = '📶 サーバーにつないでいます…（このスマホの電波を確認）'; }
+    else if (!hb || Date.now() - hbLocal > LOST_MS || Date.now() - hb.t > LOST_MS + 20000) {
+      dev.className = 'lost';
+      dev.textContent = '⚫ 見張っ太郎から連絡がありません' + (hb ? '（最後 ' + hms(hb.t) + '）' : '') +
+                        '\n　電源・テザリングを確認してください';
+      dev.style.whiteSpace = 'pre-line';
+    } else {
+      dev.className = '';
+      dev.textContent = '🟢 見張っ太郎：つながっています（' + hb.ssid + '・電波 ' + rssiWord(hb.rssi) + '）';
+    }
+    // ライブの印
+    if (!watching) {
+      live.className = 'off'; live.firstChild.textContent = '⏸ 見ていません';
+      view.classList.remove('bad'); warn.style.display = 'none';
+      return;
+    }
+    if (!gotFirst) {
+      const w = Date.now() - watchStart;
+      if (w < 10000) {
+        live.className = 'off'; live.firstChild.textContent = '📡 見張っ太郎を呼んでいます…';
+        view.classList.remove('bad'); warn.style.display = 'none';
+        return;
+      }
+    }
+    const age = Date.now() - (gotFirst ? lastShot : watchStart);
+    const sec = Math.max(0, Math.round(age / 1000));
+    if (gotFirst && age < STALE_MS) {
+      live.className = 'ok'; live.firstChild.textContent = '🟢 ライブ（' + sec + '秒前）';
+      view.classList.remove('bad'); warn.style.display = 'none';
+    } else {
+      live.className = 'bad'; live.firstChild.textContent = '⚠ 止まっています（' + sec + '秒前）';
+      view.classList.add('bad');
+      warn.style.display = 'block';
+      warn.textContent = gotFirst ? ('最後に届いた写真：' + hms(lastShot)) : '写真が届きません';
+      if (!buzzed) { buzzed = true; try { navigator.vibrate([400, 150, 400]); } catch(e) {} }
+    }
+  }, 250);
+
+  // ---- ピンチで拡大・指1本で動かす・2回タップで元にもどす ----
+  let sc = 1, tx = 0, ty = 0;
+  const pts = new Map();
+  let start = null, lastTap = 0;
+  function apply(){
+    const w = view.clientWidth, h = view.clientHeight;
+    const iw = cam.clientWidth * sc, ih = cam.clientHeight * sc;
+    // はみ出しすぎないように止める
+    tx = Math.min(0, Math.max(w - iw, tx)); if (iw < w) tx = (w - iw) / 2 - cam.offsetLeft;
+    ty = Math.min(0, Math.max(h - ih, ty)); if (ih < h) ty = 0;
+    cam.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + sc + ')';
+  }
+  function resetZoom(){ sc = 1; tx = 0; ty = 0; cam.style.transform = ''; }
+  document.getElementById('reset').onclick = resetZoom;
+  window.addEventListener('resize', resetZoom);
+
+  function snapshot(){
+    const a = [...pts.values()];
+    if (a.length >= 2) {
+      const cx = (a[0].x + a[1].x) / 2, cy = (a[0].y + a[1].y) / 2;
+      const d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+      return { two:true, cx, cy, d, sc, tx, ty };
+    }
+    if (a.length == 1) return { two:false, x:a[0].x, y:a[0].y, tx, ty };
+    return null;
+  }
+  view.addEventListener('pointerdown', e => {
+    view.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, { x:e.clientX, y:e.clientY });
+    start = snapshot();
+    if (pts.size == 1) {
+      const now = Date.now();
+      if (now - lastTap < 300) resetZoom();      // 2回タップ
+      lastTap = now;
+    }
+  });
+  view.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId) || !start) return;
+    pts.set(e.pointerId, { x:e.clientX, y:e.clientY });
+    const b = view.getBoundingClientRect();
+    const a = [...pts.values()];
+    if (start.two && a.length >= 2) {
+      const cx = (a[0].x + a[1].x) / 2, cy = (a[0].y + a[1].y) / 2;
+      const d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+      const ns = Math.min(8, Math.max(1, start.sc * d / start.d));
+      // 指の真ん中を中心に大きくする
+      const px = start.cx - b.left, py = start.cy - b.top;
+      const ix = (px - start.tx) / start.sc, iy = (py - start.ty) / start.sc;
+      sc = ns;
+      tx = (cx - b.left) - ix * sc;
+      ty = (cy - b.top) - iy * sc;
+      apply();
+    } else if (!start.two && a.length == 1 && sc > 1) {
+      tx = start.tx + (a[0].x - start.x);
+      ty = start.ty + (a[0].y - start.y);
+      apply();
+    }
+  });
+  function up(e){ pts.delete(e.pointerId); start = snapshot(); }
+  view.addEventListener('pointerup', up);
+  view.addEventListener('pointercancel', up);
+
+
+  // 画面を消さない（対応している端末だけ）
+  let wake = null;
+  async function requestWake() {
+    try { if ('wakeLock' in navigator && !wake) {
+      wake = await navigator.wakeLock.request('screen');
+      wake.addEventListener('release', () => { wake = null; });
+    } } catch (e) {}
+  }
+})();
+</script>
+</body>
+</html>
