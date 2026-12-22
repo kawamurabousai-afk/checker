@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#111">
 <title>見張っ太郎</title>
 <!-- 見張っ太郎 見るページ v1（2026-12-22）：Firebase中継で遠くから見る -->
+<!-- v1.1（2026-12-22）：設定に「つながり先」（自動／家のWiFiだけ／テザリングだけ）。ESP v3.1以降 -->
 <style>
   * { box-sizing:border-box; }
   body { margin:0; background:#111; color:#fff; font-family:sans-serif; text-align:center; }
@@ -81,6 +82,14 @@
         <option value="1">USBが上</option>
       </select>
     </div>
+    <div class="sel">つながり先
+      <select id="net">
+        <option value="auto">自動（ふだん）</option>
+        <option value="home">家のWiFiだけ</option>
+        <option value="teth">テザリングだけ</option>
+      </select>
+      <div style="font-size:18px;color:#aaa;margin-top:4px">※ つながらない時は、30秒で自動にもどります</div>
+    </div>
     <div class="sel">更新の速さ
       <select id="speed">
         <option value="1000">1秒に1枚</option>
@@ -134,6 +143,8 @@
   const brightSel = document.getElementById('bright');
   const rotSel = document.getElementById('rot');
   const speedSel = document.getElementById('speed');
+  const netSel = document.getElementById('net');
+  let netPending = null;            // 切りかえ中 {mode, at}
 
   let watching = false, watchStart = 0;
   let lastShot = 0, lastNo = -1, buzzed = false;
@@ -171,6 +182,18 @@
       size: sizeSel.value, bright: Number(brightSel.value), rot: Number(rotSel.value), iv: Number(speedSel.value) }) }).catch(() => {});
   });
 
+  // ---- つながり先の切りかえ ----
+  netSel.onchange = async () => {
+    const mode = netSel.value;
+    const word = { auto: '自動', home: '家のWiFiだけ', teth: 'テザリングだけ' }[mode];
+    if (!confirm('つながり先を「' + word + '」に切りかえます。\n切りかえの間（10〜30秒）、見張っ太郎とのつながりが切れます。\nよろしいですか？')) {
+      if (hb && hb.mode) netSel.value = hb.mode; return;
+    }
+    netPending = { mode, at: Date.now() };
+    try { await fetch(`${PATH}/n.json`, { method: "PUT", body: JSON.stringify({ mode, t: {".sv": "timestamp"} }) }); }
+    catch (e) { netPending = null; alert('送れませんでした（このスマホの電波を確認してください）'); }
+  };
+
   // ---- 写真を受け取る ----
   function showFrame(f) {
     if (!f || typeof f.img !== 'string') return;
@@ -191,6 +214,8 @@
   function applyHb(h) {
     if (!h || typeof h.t !== 'number') return;
     hb = h; hbLocal = Date.now();
+    if (netPending && h.mode === netPending.mode && h.t > netPending.at - 5000 && h.ssid) netPending = null;
+    if (!netPending && h.mode && document.activeElement !== netSel) netSel.value = h.mode;
     if (!settingsLoaded) {          // 最初の1回だけ、見張っ太郎の今の設定に合わせる
       settingsLoaded = true;
       if (h.size) sizeSel.value = h.size;
@@ -228,7 +253,10 @@
   const rssiWord = r => r > -60 ? '強' : r > -75 ? 'ふつう' : '弱';
   setInterval(() => {
     // 見張っ太郎の様子
-    if (!streamOk) { dev.className = 'lost'; dev.textContent = '📶 サーバーにつないでいます…（このスマホの電波を確認）'; }
+    if (netPending && Date.now() - netPending.at < 45000) {
+      dev.className = 'lost';
+      dev.textContent = '🔁 つながり先を切りかえています…（' + Math.round((Date.now() - netPending.at) / 1000) + '秒）';
+    } else if (!streamOk) { netPending = null; dev.className = 'lost'; dev.textContent = '📶 サーバーにつないでいます…（このスマホの電波を確認）'; }
     else if (!hb || Date.now() - hbLocal > LOST_MS || Date.now() - hb.t > LOST_MS + 20000) {
       dev.className = 'lost';
       dev.textContent = '⚫ 見張っ太郎から連絡がありません' + (hb ? '（最後 ' + hms(hb.t) + '）' : '') +
@@ -236,7 +264,10 @@
       dev.style.whiteSpace = 'pre-line';
     } else {
       dev.className = '';
-      dev.textContent = '🟢 見張っ太郎：つながっています（' + hb.ssid + '・電波 ' + rssiWord(hb.rssi) + '）';
+      const mw = { auto: '自動', home: '家のWiFiだけ', teth: 'テザリングだけ' }[hb.mode] || '自動';
+      dev.textContent = '🟢 見張っ太郎：つながっています（' + hb.ssid + '・電波 ' + rssiWord(hb.rssi) + '・' + mw + '）' +
+                        (hb.nmsg ? '\n⚠ ' + hb.nmsg : '');
+      dev.style.whiteSpace = 'pre-line';
     }
     // ライブの印
     if (!watching) {
