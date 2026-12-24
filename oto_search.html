@@ -18,7 +18,7 @@
           background:var(--blue); color:#fff; font-weight:bold; }
   #conn.on { background:#444; }
   .tabs { display:flex; background:#000; }
-  .tab { flex:1; padding:14px 0; text-align:center; font-size:22px; font-weight:bold;
+  .tab { flex:1; padding:14px 0; text-align:center; font-size:17px; font-weight:bold; white-space:nowrap;
          color:var(--sub); border-bottom:5px solid transparent; }
   .tab.on { color:#fff; border-bottom-color:var(--blue); }
   .page { display:none; padding:14px; }
@@ -38,11 +38,16 @@
   .btn.sel { border-color:var(--blue); background:#123a5c; }
   .btn.main { background:var(--blue); border-color:var(--blue); }
   .btn.gray { background:#444; border-color:#444; }
+  .btn.wide { width:100%; display:block; text-align:center; text-decoration:none; }
   #diff { text-align:center; font-size:60px; line-height:1.2; font-weight:bold; padding:18px 0; }
   #diffNote { text-align:center; font-size:20px; color:var(--sub); min-height:28px; }
   canvas { width:100%; height:220px; background:#0b0b0b; border-radius:12px; display:block; }
   .warn { color:var(--warn); font-size:20px; font-weight:bold; }
   #msg { text-align:center; color:var(--sub); font-size:18px; padding:4px 10px 0; }
+  .step { font-size:20px; line-height:1.6; margin:0; padding-left:1.4em; }
+  .step li { margin-bottom:10px; }
+  .big { font-size:26px; font-weight:bold; color:#fff; }
+  #earBox { display:none; }
 </style>
 </head>
 <body>
@@ -54,6 +59,7 @@
 <div class="tabs">
   <div class="tab on" data-p="p1">点検</div>
   <div class="tab" data-p="p2">アッテネーター</div>
+  <div class="tab" data-p="p3">👂聞き耳</div>
 </div>
 <div id="msg">「つなぐ」を押して OTO_SEARCH を選んでね</div>
 
@@ -98,6 +104,28 @@
   </div>
 </div>
 
+<!-- ===== 聞き耳（v8〜） ===== -->
+<div class="page" id="p3">
+  <div class="card">
+    <div class="label">音無さんのマイクの音を、スマホ（Bluetoothイヤホン）で聞くモードです。目印のない曲や、非常ベルの聞き分けに。</div>
+    <button class="btn main wide" id="earGo">👂 聞き耳モードにする</button>
+    <div class="label" style="margin-top:8px">先に「つなぐ」で音無さんとつないでから押してね（音無さんは v8 以上）</div>
+  </div>
+  <div class="card" id="earBox">
+    <ol class="step">
+      <li>音無さんの<b>緑のランプが速く点滅</b>したら切り替わりOK</li>
+      <li>スマホの<b>Wi-Fi設定</b>で <span class="big" id="apName">OTO_EAR_1</span> を選ぶ<br>パスワード：<span class="big">otosearch</span></li>
+      <li>「インターネットに接続されていません」と出たら<b>「接続を維持」</b></li>
+      <li>下のボタンで聞き耳の画面を開く</li>
+    </ol>
+    <a class="btn main wide" href="http://192.168.4.1/">🎧 聞き耳の画面を開く</a>
+    <div class="label" style="margin-top:8px">開かない時は、ブラウザに <b>192.168.4.1</b> と入れてね</div>
+  </div>
+  <div class="card label">
+    もどす時：聞き耳の画面の「ふだんのモードにもどる」、または音無さんの電源を入れ直す
+  </div>
+</div>
+
 <script>
 const SERVICE = "6f1a0101-9c7d-4f6f-8a7e-000000000101";
 const NOTIFY  = "6f1a0102-9c7d-4f6f-8a7e-000000000102";
@@ -134,7 +162,7 @@ async function connect() {
   nc.addEventListener("characteristicvaluechanged", e => onMsg(new TextDecoder().decode(e.target.value)));
   await nc.startNotifications();
   $("conn").textContent = "切る"; $("conn").classList.add("on");
-  $("msg").textContent = "つながりました 👍";
+  $("msg").textContent = "つながりました 👍（" + (dev.name || "OTO_SEARCH") + "）";
   try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {}
 }
 async function onDisc() {
@@ -152,6 +180,7 @@ async function onDisc() {
 // --- ESPからのお知らせ ---
 function onMsg(m) {
   if (m.startsWith("BAT:")) { showBat(parseInt(m.slice(4))); return; }
+  if (m.startsWith("EAR:")) { $("msg").textContent = "聞き耳モードに切り替えています…"; return; }
   const g = k => { const r = m.match(new RegExp("(?:^|,)" + k + ":?(-?\\d+)")); return r ? parseInt(r[1]) : null; };
   const s = g("S"), o = g("OK") ?? g("O"), t = g("TH") ?? g("T"), l = g("L");
   if (s !== null) S = s;
@@ -163,7 +192,6 @@ function onMsg(m) {
   draw();
 }
 function showBat(mv) {
-  // リチウム電池の電圧 → だいたいの残り
   const pts = [[3300,0],[3500,10],[3600,20],[3700,40],[3800,60],[3950,80],[4150,100]];
   let p = 0;
   for (let i = 1; i < pts.length; i++) if (mv <= pts[i][0]) { const [a,pa]=pts[i-1],[b,pb]=pts[i]; p = pa + (pb-pa)*Math.max(0,mv-a)/(b-a); break; } else p = 100;
@@ -178,10 +206,22 @@ document.querySelectorAll(".sens").forEach(b => b.onclick = async () => {
   try { await wch.writeValue(new TextEncoder().encode("TH:" + b.dataset.th)); TH = +b.dataset.th; draw(); } catch (e) {}
 });
 
+// --- 聞き耳モードにする ---
+$("earGo").onclick = async () => {
+  if (!wch || !dev || !dev.gatt.connected) { $("msg").textContent = "先に「つなぐ」で音無さんとつないでね"; return; }
+  const no = ((dev.name || "").match(/_(\d+)$/) || [])[1];
+  $("apName").textContent = no ? "OTO_EAR_" + no : "OTO_EAR_1";
+  try {
+    userCut = true;   // このあと音無さんが起動しなおすので、つなぎ直しはしない
+    await wch.writeValue(new TextEncoder().encode("MODE:EAR"));
+    $("earBox").style.display = "block";
+    $("msg").textContent = "聞き耳モードに切り替えました。下の手順でつないでね";
+  } catch (e) { userCut = false; $("msg").textContent = "送れませんでした：" + e.message; }
+};
+
 // --- アッテネーター ---
 $("setRef").onclick = () => {
   if (L === null) return;
-  // 直近2秒の「聞こえていた時」の平均を基準に
   const now = Date.now(), v = hist.filter(h => now - h[0] < 2000 && h[2] && h[1] !== null).map(h => h[1]);
   ref = v.length ? v.reduce((a, b) => a + b) / v.length : L;
   draw();
@@ -219,7 +259,6 @@ function drawGraph() {
   let lo = Math.min(...vals) - 6, hi = Math.max(...vals) + 6;
   if (hi - lo < 20) { const m = (hi + lo) / 2; lo = m - 10; hi = m + 10; }
   const X = t => W - (Date.now() - t) / 30000 * W, Y = v => H - (v - lo) / (hi - lo) * H;
-  // 目盛り（5秒ごと）
   g.strokeStyle = "#2a2a2a"; g.lineWidth = 2;
   for (let s = 5; s < 30; s += 5) { const x = W - s / 30 * W; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
   if (ref !== null) {
