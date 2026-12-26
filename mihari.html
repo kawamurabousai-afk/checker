@@ -7,6 +7,7 @@
 <title>見張っ太郎</title>
 <!-- 見張っ太郎 見るページ v1（2026-12-22）：Firebase中継で遠くから見る -->
 <!-- v1.1（2026-12-22）：設定に「つながり先」（自動／家のWiFiだけ／テザリングだけ）。ESP v3.1以降 -->
+<!-- v1.3（2026-12-26）：設定に「色味」「色の濃さ」「カラー／白黒」を追加。ESP v3.4以降 -->
 <!-- v1.2（2026-12-26）：「今日の通信」を表示（見張っ太郎が使った量・この端末が受け取った量）。更新の速さに2秒・3秒を追加。ESP v3.2以降 -->
 <style>
   * { box-sizing:border-box; }
@@ -86,6 +87,28 @@
         <option value="1">USBが上</option>
       </select>
     </div>
+    <div class="sel">色味
+      <select id="wb">
+        <option value="0">自動（ふつう）</option>
+        <option value="1">晴れ</option>
+        <option value="2">くもり</option>
+        <option value="3">蛍光灯</option>
+        <option value="4">電球</option>
+      </select>
+    </div>
+    <div class="sel">色の濃さ
+      <select id="sat">
+        <option value="-2">-2（うすく）</option><option value="-1">-1</option>
+        <option value="0">0（ふつう）</option>
+        <option value="1">+1</option><option value="2">+2（こく）</option>
+      </select>
+    </div>
+    <div class="sel">カラー／白黒
+      <select id="fx">
+        <option value="0">カラー</option>
+        <option value="2">白黒（くっきり・通信少なめ）</option>
+      </select>
+    </div>
     <div class="sel">つながり先
       <select id="net">
         <option value="auto">自動（ふだん）</option>
@@ -151,6 +174,10 @@
   const rotSel = document.getElementById('rot');
   const speedSel = document.getElementById('speed');
   const netSel = document.getElementById('net');
+  const wbSel = document.getElementById('wb');
+  const satSel = document.getElementById('sat');
+  const fxSel = document.getElementById('fx');
+  const colorSet = () => ({ wb: Number(wbSel.value), sat: Number(satSel.value), fx: Number(fxSel.value) });
   let netPending = null;            // 切りかえ中 {mode, at}
 
   let watching = false, watchStart = 0;
@@ -174,8 +201,8 @@
   // ---- 見る／止める ----
   async function sendWatch(on) {
     try {
-      const body = on ? JSON.stringify({ t: {".sv": "timestamp"}, iv: Number(speedSel.value),
-                         size: sizeSel.value, bright: Number(brightSel.value), rot: Number(rotSel.value) })
+      const body = on ? JSON.stringify(Object.assign({ t: {".sv": "timestamp"}, iv: Number(speedSel.value),
+                         size: sizeSel.value, bright: Number(brightSel.value), rot: Number(rotSel.value) }, colorSet()))
                       : "null";
       await fetch(`${PATH}/w.json`, { method: "PUT", body });
     } catch (e) {}
@@ -194,11 +221,11 @@
     if (!document.hidden) { connect(); requestWake(); }
   });
   window.addEventListener('pagehide', () => { if (watching) navigator.sendBeacon && sendWatch(false); });
-  [sizeSel, brightSel, rotSel, speedSel].forEach(el => el.onchange = () => {
+  [sizeSel, brightSel, rotSel, speedSel, wbSel, satSel, fxSel].forEach(el => el.onchange = () => {
     resetZoom();
     if (watching) sendWatch(true);
-    else fetch(`${PATH}/w.json`, { method: "PATCH", body: JSON.stringify({
-      size: sizeSel.value, bright: Number(brightSel.value), rot: Number(rotSel.value), iv: Number(speedSel.value) }) }).catch(() => {});
+    else fetch(`${PATH}/w.json`, { method: "PATCH", body: JSON.stringify(Object.assign({
+      size: sizeSel.value, bright: Number(brightSel.value), rot: Number(rotSel.value), iv: Number(speedSel.value) }, colorSet())) }).catch(() => {});
   });
 
   // ---- つながり先の切りかえ ----
@@ -240,6 +267,9 @@
       if (h.size) sizeSel.value = h.size;
       if (typeof h.bright === 'number') brightSel.value = String(h.bright);
       if (typeof h.rot === 'number') rotSel.value = String(h.rot);
+      if (typeof h.wb === 'number') wbSel.value = String(h.wb);
+      if (typeof h.sat === 'number') satSel.value = String(h.sat);
+      if (typeof h.fx === 'number') fxSel.value = String(h.fx);
     }
   }
 
