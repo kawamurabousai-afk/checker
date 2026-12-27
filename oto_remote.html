@@ -6,7 +6,8 @@
 <title>音サーチ・リモコン</title>
 <!-- 音サーチ・リモコン ページ v2（2026-12-27）
      v2：リピート切りかえ／曲とセリフに名前（長押しで編集）／セリフのボタン／
-         ESPが最後に書いた時刻で「途切れ」を出す -->
+         ESPが最後に書いた時刻で「途切れ」を出す
+     v3：ちょい鳴らし（3・5・10秒、押している間だけ）を消した／曲名の初期値 -->
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body { margin: 0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
@@ -36,8 +37,6 @@
   .say { border-color: #ffd54a; }
   .say.now { background: #ffd54a; color: #000; }
   .tracks .sel { background: #fff; color: #000; }
-  #hold { background: #6a4a00; border-color: #ffd54a; }
-  #hold.on { background: #ffd54a; color: #000; }
   #mode { font-size: 19px; padding: 12px 6px; margin-bottom: 12px; border-color: #9fd8ff; width: 100%; }
   #mode.all { background: #0b4a6e; }
   .small { flex: 0 0 auto; font-size: 15px; padding: 6px 12px; border-width: 2px; border-radius: 10px; margin-left: 6px; }
@@ -85,24 +84,11 @@
     </div>
   </div>
 
-  <div class="card">
-    <div class="label"><span>⏱ ちょい鳴らし（ESPが自分で止めます）</span></div>
-    <div class="row">
-      <button class="chip" data-sec="3">3秒</button>
-      <button class="chip" data-sec="5">5秒</button>
-      <button class="chip" data-sec="10">10秒</button>
-    </div>
-    <div class="row" style="margin-bottom:0">
-      <button id="hold" class="chip">👆 押している間だけ鳴らす</button>
-    </div>
-  </div>
-
   <div class="note">
     ・曲とセリフのボタンは<b>長押しで名前を変えられます</b>（どのスマホでも同じ名前で出ます）<br>
     ・－＋でボタンの数を変えられます<br>
     ・音楽中にセリフを押すと、音楽を一時中断 → セリフ → 音楽の続きにもどります<br>
     ・「🎵 鳴っています」は、DFPlayerが本当に鳴らしている時だけ出ます<br>
-    ・押している間だけ鳴らす：指を離すと止まります（電波が切れても最長30秒で止まります）<br>
     ・電源を入れた時は、必ず止まった状態から始まります
   </div>
 </main>
@@ -119,7 +105,6 @@ let names = {};           // {t:{1:"…"}, v:{1:"…"}, nt, nv}
 let offset = 0;           // サーバーとスマホの時計のずれ
 let pending = null;       // {id, word, at}
 let shownVol = null;
-let holding = false;
 
 const $ = id => document.getElementById(id);
 // microSDに入れた曲の名前（長押しで付けた名前があればそちらが優先）。🔔＝目印のチャイム入り（音無さんが反応）
@@ -198,21 +183,6 @@ $("mode").onclick = () => {
   const m = st && st.mode === 1 ? 0 : 1;
   send({ a: "mode", v: m }, m ? "🔁 全曲リピート" : "🔂 1曲リピート");
 };
-document.querySelectorAll("[data-sec]").forEach(b => {
-  b.onclick = () => send({ a: "play", s: Number(b.dataset.sec) }, `⏱ ${b.dataset.sec}秒だけ鳴らす`);
-});
-
-const hold = $("hold");
-function holdStart(e) { e.preventDefault(); if (holding) return; holding = true; hold.classList.add("on");
-  send({ a: "play", s: 30 }, "👆 押している間だけ鳴らす"); }
-function holdEnd(e) { if (e) e.preventDefault(); if (!holding) return; holding = false; hold.classList.remove("on");
-  send({ a: "stop" }, "⏹ 指を離したので止める"); }
-hold.addEventListener("touchstart", holdStart, { passive: false });
-hold.addEventListener("touchend", holdEnd);
-hold.addEventListener("touchcancel", holdEnd);
-hold.addEventListener("mousedown", holdStart);
-window.addEventListener("mouseup", () => holdEnd());
-
 function curVol() { return shownVol != null ? shownVol : (st && typeof st.vol === "number" ? st.vol : 15); }
 function setVol(v) { v = Math.max(0, Math.min(30, v)); shownVol = v; render(); send({ a: "vol", v }, `🔊 音量 ${v}`); }
 $("vup").onclick = () => setVol(curVol() + 1);
@@ -249,13 +219,12 @@ function render() {
     else if (st && st.ack === pending.id) { msg = `✓ ${pending.word}　届きました`; }
     else if (age > 8000) { msg = `⚠ ${pending.word}　返事がありません`; cls = "warn"; }
     else { msg = `📨 ${pending.word} を送りました…`; }
-    if (age > 15000 && !holding) { pending = null; shownVol = null; }
+    if (age > 15000) { pending = null; shownVol = null; }
   }
   $("msg").textContent = msg; $("msg").className = cls;
 
   // つながっていない時は動かすボタンを押せない（名前と数の変更はできる）
-  document.querySelectorAll("#play,#stop,#mode,#vup,#vdown,[data-sec],[data-t],[data-v]").forEach(b => b.disabled = lost && !!st);
-  if (!holding) hold.disabled = lost && !!st;
+  document.querySelectorAll("#play,#stop,#mode,#vup,#vdown,[data-t],[data-v]").forEach(b => b.disabled = lost && !!st);
 }
 
 // Firebaseの「変わったら教えて」（oto の中を全部見る）
