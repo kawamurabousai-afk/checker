@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>音サーチ・リモコン</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+         background: #111; color: #fff; user-select: none; -webkit-user-select: none; }
+  header { padding: 12px 14px; font-size: 20px; font-weight: bold; border-bottom: 1px solid #333;
+           display: flex; justify-content: space-between; align-items: center; }
+  #conn { font-size: 15px; font-weight: normal; }
+  main { padding: 12px; max-width: 520px; margin: 0 auto; }
+  .card { border: 3px solid #fff; border-radius: 14px; padding: 14px; margin-bottom: 14px; }
+  .state { text-align: center; }
+  #big { font-size: 30px; font-weight: bold; margin: 4px 0 8px; }
+  #sub { font-size: 17px; color: #ccc; }
+  #left { font-size: 17px; color: #ffd54a; min-height: 1.3em; margin-top: 6px; }
+  #msg { font-size: 16px; min-height: 1.4em; text-align: center; margin: 6px 0 12px; }
+  .warn { color: #ff6b6b; font-weight: bold; }
+  .row { display: flex; gap: 10px; margin-bottom: 10px; }
+  button { flex: 1; font-size: 22px; font-weight: bold; padding: 18px 6px; border-radius: 14px;
+           border: 3px solid #fff; background: #222; color: #fff; }
+  button:active { transform: scale(0.97); }
+  button:disabled { opacity: 0.35; }
+  #play { background: #1b7a34; border-color: #6fe08c; font-size: 26px; }
+  #stop { background: #a32020; border-color: #ff8a8a; font-size: 26px; }
+  .label { font-size: 15px; color: #bbb; margin: 2px 0 8px; }
+  .chip { font-size: 19px; padding: 14px 4px; }
+  #hold { background: #6a4a00; border-color: #ffd54a; }
+  #hold.on { background: #ffd54a; color: #000; }
+  .vol { display: flex; align-items: center; gap: 10px; }
+  .vol button { flex: 0 0 76px; font-size: 32px; padding: 10px 0; }
+  #volnum { flex: 1; text-align: center; font-size: 44px; font-weight: bold; }
+  .tracks button.sel { background: #fff; color: #000; }
+  .note { font-size: 14px; color: #999; line-height: 1.6; }
+</style>
+</head>
+<body>
+<header>🔊 音サーチ・リモコン <span id="conn">接続中…</span></header>
+<main>
+  <div class="card state">
+    <div id="big">…</div>
+    <div id="sub">音量 – ／ 曲 –</div>
+    <div id="left"></div>
+  </div>
+  <div id="msg"></div>
+
+  <div class="row">
+    <button id="play">▶ 再生</button>
+    <button id="stop">⏹ 止める</button>
+  </div>
+
+  <div class="card">
+    <div class="label">⏱ ちょい鳴らし（ESPが自分で止めます）</div>
+    <div class="row">
+      <button class="chip" data-sec="3">3秒</button>
+      <button class="chip" data-sec="5">5秒</button>
+      <button class="chip" data-sec="10">10秒</button>
+    </div>
+    <div class="row" style="margin-bottom:0">
+      <button id="hold" class="chip">👆 押している間だけ鳴らす</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="label">🔊 音量（0〜30）</div>
+    <div class="vol">
+      <button id="vdown">－</button>
+      <div id="volnum">–</div>
+      <button id="vup">＋</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="label">🎵 曲（microSDの番号）</div>
+    <div class="row tracks" style="margin-bottom:0">
+      <button class="chip" data-t="1">1</button>
+      <button class="chip" data-t="2">2</button>
+      <button class="chip" data-t="3">3</button>
+      <button class="chip" data-t="4">4</button>
+      <button class="chip" data-t="5">5</button>
+    </div>
+  </div>
+
+  <div class="note">
+    ・「🎵 鳴っています」は、DFPlayerが本当に鳴らしている時だけ出ます<br>
+    ・押している間だけ鳴らす：指を離すと止まります（電波が切れても最長30秒で止まります）<br>
+    ・電源を入れた時は、必ず止まった状態から始まります
+  </div>
+</main>
+
+<script>
+const DB = "https://hikariban-cbe8c-default-rtdb.asia-southeast1.firebasedatabase.app";
+let key = (location.hash || "").replace("#", "");
+try { if (key) localStorage.setItem("otoKey", key); else key = localStorage.getItem("otoKey") || "nhb_zyytxkid5338"; }
+catch (e) { if (!key) key = "nhb_zyytxkid5338"; }
+const BASE = `${DB}/${key}/oto`;
+
+let st = null;          // ESPの様子
+let lastEvent = 0;      // 最後に様子が届いた時刻（このスマホの時計）
+let pending = null;     // {id, word, at}
+let shownVol = null;
+
+const $ = id => document.getElementById(id);
+
+function send(cmd, word) {
+  const id = Math.random().toString(36).slice(2, 10);
+  pending = { id, word, at: Date.now() };
+  render();
+  fetch(`${BASE}/cmd.json`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(Object.assign({ id, t: { ".sv": "timestamp" } }, cmd))
+  }).catch(() => { pending = { id, word: "送れませんでした（電波を確認）", at: Date.now(), fail: true }; render(); });
+}
+
+$("play").onclick = () => send({ a: "play", s: 0 }, "▶ 再生");
+$("stop").onclick = () => send({ a: "stop" }, "⏹ 止める");
+document.querySelectorAll("[data-sec]").forEach(b => {
+  b.onclick = () => send({ a: "play", s: Number(b.dataset.sec) }, `⏱ ${b.dataset.sec}秒だけ鳴らす`);
+});
+
+// 押している間だけ（離したら止める・最長30秒）
+const hold = $("hold");
+let holding = false;
+function holdStart(e) { e.preventDefault(); if (holding) return; holding = true; hold.classList.add("on");
+  send({ a: "play", s: 30 }, "👆 押している間だけ鳴らす"); }
+function holdEnd(e) { if (e) e.preventDefault(); if (!holding) return; holding = false; hold.classList.remove("on");
+  send({ a: "stop" }, "⏹ 指を離したので止める"); }
+hold.addEventListener("touchstart", holdStart, { passive: false });
+hold.addEventListener("touchend", holdEnd);
+hold.addEventListener("touchcancel", holdEnd);
+hold.addEventListener("mousedown", holdStart);
+window.addEventListener("mouseup", () => holdEnd());
+
+function curVol() { return shownVol != null ? shownVol : (st && typeof st.vol === "number" ? st.vol : 15); }
+function setVol(v) { v = Math.max(0, Math.min(30, v)); shownVol = v; render(); send({ a: "vol", v }, `🔊 音量 ${v}`); }
+$("vup").onclick = () => setVol(curVol() + 1);
+$("vdown").onclick = () => setVol(curVol() - 1);
+
+document.querySelectorAll("[data-t]").forEach(b => {
+  b.onclick = () => send({ a: "track", v: Number(b.dataset.t) }, `🎵 曲 ${b.dataset.t}`);
+});
+
+function render() {
+  const lost = !st || Date.now() - lastEvent > 30000;
+  $("conn").textContent = !st ? "接続中…" : lost ? "🔴 途切れ" : "🟢 接続中";
+
+  if (!st) { $("big").textContent = "…"; }
+  else if (lost) { $("big").innerHTML = '<span class="warn">⚠ リモコンとつながっていません</span>'; }
+  else if (st.busy) { $("big").textContent = "🎵 鳴っています"; }
+  else if (st.want) { $("big").innerHTML = '<span class="warn">⚠ 再生の命令中なのに鳴っていません</span>'; }
+  else { $("big").textContent = "⏸ 止まっています"; }
+
+  if (st) {
+    $("sub").textContent = `音量 ${st.vol} ／ 曲 ${st.track}`;
+    $("left").textContent = st.want && st.left > 0 ? `あと約 ${st.left} 秒で止まります` : "";
+    if (shownVol == null || (pending == null)) shownVol = null;
+    document.querySelectorAll("[data-t]").forEach(b => b.classList.toggle("sel", Number(b.dataset.t) === st.track));
+  }
+  $("volnum").textContent = shownVol != null ? shownVol : (st ? st.vol : "–");
+
+  let m = "", cls = "";
+  if (pending) {
+    const age = Date.now() - pending.at;
+    if (pending.fail) { m = "⚠ " + pending.word; cls = "warn"; }
+    else if (st && st.ack === pending.id) { m = `✓ ${pending.word}　届きました`; }
+    else if (age > 8000) { m = `⚠ ${pending.word}　返事がありません`; cls = "warn"; }
+    else { m = `📨 ${pending.word} を送りました…`; }
+    if (age > 15000 && !holding) { pending = null; shownVol = null; }
+  }
+  $("msg").textContent = m; $("msg").className = cls;
+
+  document.querySelectorAll("button").forEach(b => { if (b.id !== "hold" || !holding) b.disabled = lost && !!st; });
+}
+
+// Firebaseの「変わったら教えて」
+let es;
+function connect() {
+  if (es) es.close();
+  es = new EventSource(`${BASE}/st.json`);
+  const take = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.path === "/") st = m.data;
+    else if (st) { const k = m.path.replace(/^\//, ""); st[k] = m.data; }
+    else st = m.data;
+    if (st) lastEvent = Date.now();
+    render();
+  };
+  es.addEventListener("put", take);
+  es.addEventListener("patch", take);
+  es.onerror = () => { if (es.readyState === 2) setTimeout(connect, 3000); };
+}
+connect();
+setInterval(render, 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) connect(); });
+</script>
+</body>
+</html>
