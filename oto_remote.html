@@ -122,9 +122,11 @@ let shownVol = null;
 let holding = false;
 
 const $ = id => document.getElementById(id);
-const nT = () => Math.max(1, Math.min(30, Number(names.nt) || 3));
-const nV = () => Math.max(1, Math.min(30, Number(names.nv) || 3));
-const tName = n => (names.t && names.t[n]) || `曲${n}`;
+// microSDに入れた曲の名前（長押しで付けた名前があればそちらが優先）。🔔＝目印のチャイム入り（音無さんが反応）
+const DEF_T = {1:"🔔 みどりの午後", 2:"🔔 やすらぎの時間", 3:"🔔 Love Affair", 4:"🔔 希望の轍", 5:"Love Affair（目印なし）", 6:"点検（目印なし）"};
+const nT = () => Math.max(1, Math.min(30, Number(names.nt) || 6));
+const nV = () => Math.max(1, Math.min(30, Number(names.nv) || 2));
+const tName = n => (names.t && names.t[n]) || DEF_T[n] || `曲${n}`;
 const vName = n => (names.v && names.v[n]) || `セリフ${n}`;
 
 function send(cmd, word) {
