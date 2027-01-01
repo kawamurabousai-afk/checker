@@ -7,6 +7,7 @@
 <title>見張っ太郎</title>
 <!-- 見張っ太郎 見るページ v1（2026-12-22）：Firebase中継で遠くから見る -->
 <!-- v1.1（2026-12-22）：設定に「つながり先」（自動／家のWiFiだけ／テザリングだけ）。ESP v3.1以降 -->
+<!-- v1.4（2027-01-01）：何台かで見ても、1台が「止める」でほかが止まらないように（止める時は何も書かず、見てるよの合図を送るのをやめるだけ）。色・速さなどの設定は変えた時だけ送る -->
 <!-- v1.3（2026-12-26）：設定に「色味」「色の濃さ」「カラー／白黒」を追加。ESP v3.4以降 -->
 <!-- v1.2（2026-12-26）：「今日の通信」を表示（見張っ太郎が使った量・この端末が受け取った量）。更新の速さに2秒・3秒を追加。ESP v3.2以降 -->
 <style>
@@ -199,14 +200,16 @@
   const mb = b => (b / 1048576).toFixed(1) + 'MB';
 
   // ---- 見る／止める ----
+  // v1.4：「見てるよ」は時刻だけ送る。止める時は何も送らない（ほかのスマホが見ていれば写り続ける。
+  //       だれも送らなくなったら、見張っ太郎が10秒後に自分で止まる）
   async function sendWatch(on) {
+    if (!on) return;
     try {
-      const body = on ? JSON.stringify(Object.assign({ t: {".sv": "timestamp"}, iv: Number(speedSel.value),
-                         size: sizeSel.value, bright: Number(brightSel.value), rot: Number(rotSel.value) }, colorSet()))
-                      : "null";
-      await fetch(`${PATH}/w.json`, { method: "PUT", body });
+      await fetch(`${PATH}/w.json`, { method: "PATCH", body: JSON.stringify({ t: {".sv": "timestamp"} }) });
     } catch (e) {}
   }
+  const allSet = () => Object.assign({ iv: Number(speedSel.value), size: sizeSel.value,
+                   bright: Number(brightSel.value), rot: Number(rotSel.value) }, colorSet());
   function setWatch(on) {
     watching = on;
     goBtn.classList.toggle('on', on);
@@ -220,12 +223,10 @@
     if (document.hidden && watching) setWatch(false);              // 画面を閉じたら止める
     if (!document.hidden) { connect(); requestWake(); }
   });
-  window.addEventListener('pagehide', () => { if (watching) navigator.sendBeacon && sendWatch(false); });
   [sizeSel, brightSel, rotSel, speedSel, wbSel, satSel, fxSel].forEach(el => el.onchange = () => {
     resetZoom();
-    if (watching) sendWatch(true);
-    else fetch(`${PATH}/w.json`, { method: "PATCH", body: JSON.stringify(Object.assign({
-      size: sizeSel.value, bright: Number(brightSel.value), rot: Number(rotSel.value), iv: Number(speedSel.value) }, colorSet())) }).catch(() => {});
+    const b = allSet(); if (watching) b.t = {".sv": "timestamp"};   // 設定は変えた時だけ送る
+    fetch(`${PATH}/w.json`, { method: "PATCH", body: JSON.stringify(b) }).catch(() => {});
   });
 
   // ---- つながり先の切りかえ ----
